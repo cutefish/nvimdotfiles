@@ -133,3 +133,8 @@ end)
 vim.keymap.set("n", "<leader>yfp", function()
     vim.fn.setreg('+', vim.fn.expand('%:p'))
 end)
+
+-- Git show
+vim.keymap.set("n", "<leader>gs", function()
+    vim.cmd("Git show " .. vim.fn.expand("<cword>"))
+end)
