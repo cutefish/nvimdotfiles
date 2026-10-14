@@ -1,10 +1,9 @@
 local M = {}
 local util = require("xy0.util")
 local lsputil = require("xy0.lsp.util")
-local lspconfig = require('lspconfig')
 local lspstatus = require('lsp-status')
 function M.setup()
-    lspconfig.lua_ls.setup({
+    vim.lsp.config('lua_ls', {
         cmd = { 'lua-language-server' },
         filetypes = { 'lua' },
         root_dir = util.get_root,

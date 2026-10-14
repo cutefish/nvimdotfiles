@@ -1,10 +1,9 @@
 local M = {}
 local util = require("xy0.util")
 local lsputil = require("xy0.lsp.util")
-local lspconfig = require('lspconfig')
 local lspstatus = require('lsp-status')
 function M.setup()
-    lspconfig.pyright.setup({
+    vim.lsp.config('pyright', {
         cmd = { "pyright-langserver", "--stdio" },
         filetypes = { "python" },
         root_dir = util.get_root,
