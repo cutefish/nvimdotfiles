@@ -47,8 +47,8 @@ vim.opt.guicursor = "a:blinkwait1-blinkon100"
 -- disable mouse
 vim.opt.mouse = ""
 
--- smart indent
-vim.opt.smartindent = true
+-- auto indent
+vim.opt.autoindent = true
 
 -- enable lsp logging for debugging
 -- vim.lsp.set_log_level('debug')
