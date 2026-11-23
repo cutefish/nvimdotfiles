@@ -1,19 +1,104 @@
-"""Parse specification notations into source spans for glyph."""
+"""Parse EPHN and IVUN into source spans for glyph.
+
+Shared EBNF for Exception Propagation and Handling Notation (EPHN) and
+Input Validation and Usage Notation (IVUN)
+
+Unquoted brackets mark optional elements. Unquoted braces mark repetition.
+
+    statement       = definition | trace ;
+    definition      = identifier, "=", trace ;
+    trace           = step, { continuation } ;
+    continuation    = "->", [ "...", "->" ], step ;
+    step            = primary, { tag | attached-choice } ;
+    primary         = method | location-label | alias-reference | choice | tag ;
+
+    choice          = "{", trace, "|", trace, { "|", trace }, "}" ;
+    attached-choice = "{", relative-trace, "|", relative-trace,
+                      { "|", relative-trace }, "}" ;
+    relative-trace  = relative-step, { continuation } ;
+    relative-step   = tag, { tag | attached-choice } ;
+
+    tag             = "[", tag-text, "]" ;
+    tag-text        = { tag-character | escape | "[", tag-text, "]" } ;
+    escape          = backslash, character ;
+
+    method           = method-name, "(", method-arguments, ")" ;
+    method-name      = identifier-start, { method-name-character } ;
+    method-name-character = label-character | horizontal-space ;
+    location-label   = label-word, horizontal-spacing, label-word,
+                       { horizontal-spacing, label-word } ;
+    label-word       = identifier-start, { label-character } ;
+    label-character  = identifier-start | digit | "$" | "." | ":" | "#" |
+                       apostrophe ;
+    horizontal-spacing = horizontal-space, { horizontal-space } ;
+    method-arguments = { argument-character | escape |
+                         "(", method-arguments, ")" } ;
+    alias-reference  = identifier ;
+    identifier       = identifier-start, { identifier-start | digit | "$" } ;
+    identifier-start = letter | "_" ;
+    letter            = ? ASCII letter A-Z or a-z ? ;
+    digit             = ? ASCII digit 0-9 ? ;
+    apostrophe        = ? ASCII character 0x27 ? ;
+    backslash         = ? ASCII character 0x5C ? ;
+    horizontal-space  = ? ASCII space or tab ? ;
+    character         = ? any input character ? ;
+    argument-character = ? any character except parentheses or backslash ? ;
+    tag-character      = ? any character except brackets or backslash ? ;
+
+    comment-line      = { horizontal-space }, "//", { comment-character } ;
+    comment-character = ? any input character except CR or LF ? ;
+
+Method names and location labels occupy one line. Horizontal space before a
+method's opening parenthesis is ignored. A location label has at least two
+words. A single bare identifier is an alias reference.
+
+Whitespace separates tokens outside names, labels, arguments, and tags. A
+complete statement ends at a top-level blank line or at the end of its
+notation block. Statements continue across blank lines within choices,
+method arguments, and tags. Outside arguments and tags, remove comment
+lines and their line endings before applying the blank-line rule. Within
+arguments and tags, operators and comment markers are ordinary text.
+
+A choice that follows a step without an arrow branches at that step. A
+tag-only step needs a current location unless it introduces a standalone
+[boundary: ...] or starts an IVUN alternative with [if: ...].
+
+IVUN EBNF for input and binding tags
+
+    input-tag       = "[", "input:", spacing, identifier, spacing, ":",
+                      spacing, type-text, "]" ;
+    bind-tag        = "[", "bind:", spacing, identifier, spacing, ":",
+                      spacing, type-text, "=", spacing, expression-text, "]" ;
+    type-text       = type-unit, { type-unit } ;
+    type-unit       = type-character | escape | "[", tag-text, "]" ;
+    type-character  = ? any character except "[", "]", backslash, or "=" ? ;
+    expression-text = expression-unit, { expression-unit } ;
+    expression-unit = tag-character | escape | "[", tag-text, "]" ;
+    spacing         = { horizontal-space | newline } ;
+    newline         = ? ASCII line feed ? ;
+
+The type and expression must each contain non-whitespace text. In a bind
+tag, the first unescaped top-level equals sign separates the type from the
+expression. An IVUN [checks: ...] tag is followed immediately by its
+[on-fail: ...] tag.
+"""
 
 import re
 from bisect import bisect_right
 from dataclasses import dataclass
 
-NOTATIONS = {"ephn", "ivun"}
+from markdown_blocks import blocks
+from validation import Choice, Tag, validate
+
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9$]*")
 LABEL_WORD = r"[A-Za-z_][A-Za-z_0-9$.:#']*"
 LABEL = re.compile(rf"{LABEL_WORD}(?:[ \t]+{LABEL_WORD})+")
 NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9$.:#' \t]*")
 TAG_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?=:)")
 BINDING_NAME = re.compile(r"[ \t\n]*([A-Za-z_][A-Za-z_0-9$]*)[ \t\n]*:")
-COMMENT = re.compile(r"[ \t]*//[^\n]*")
+COMMENT = re.compile(r"[ \t]*(//[^\n]*)")
 BLANK = re.compile(r"[ \t]*\n")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
+STATEMENT_GAP = re.compile(r"\n[ \t]*\n")
 OPERATORS = ("->", "...", "{", "|", "}", "=")
 
 
@@ -34,38 +119,10 @@ class Symbol:
     definition: bool
 
 
-def blocks(source, language):
-    if language in NOTATIONS:
-        yield language, 0, len(source)
-        return
-
-    # Track ordinary fences too, including ones containing shorter fences.
-    fence = None
-    offset = 0
-    for line in source.split("\n"):
-        match = FENCE.fullmatch(line)
-        if fence is None and match:
-            marker, info = match.groups()
-            if marker[0] != "`" or "`" not in info:
-                words = info.strip().split()
-                language = words[0] if words else ""
-                fence = marker, language, offset + len(line) + 1
-        elif fence is not None and match:
-            marker, language, start = fence
-            closing, tail = match.groups()
-            if closing.startswith(marker) and not tail.strip(" \t"):
-                if language in NOTATIONS:
-                    yield language, start, offset
-                fence = None
-        offset += len(line) + 1
-    if fence is not None:
-        _, language, start = fence
-        if language in NOTATIONS:
-            yield language, min(start, len(source)), len(source)
-
-
-def balanced(text, start, opener, closer):
-    depth = 1
+def balanced(text, start, opener, closer, unclosed):
+    if start in unclosed:
+        return None
+    openings = [start]
     index = start + 1
     while index < len(text):
         char = text[index]
@@ -73,22 +130,25 @@ def balanced(text, start, opener, closer):
             index += 2
             continue
         if char == opener:
-            depth += 1
+            openings.append(index)
         elif char == closer:
-            depth -= 1
-            if not depth:
+            openings.pop()
+            if not openings:
                 return index + 1
         index += 1
+    # Recovery can restart at another opener from this same scan.
+    unclosed.update(openings)
     return None
 
 
 def tokenize(text):
     index = 0
+    unclosed = set()
     while index < len(text):
         if index == 0 or text[index - 1] == "\n":
             match = COMMENT.match(text, index)
             if match:
-                yield Token("comment", index, match.end())
+                yield Token("comment", *match.span(1))
                 index = match.end() + 1
                 continue
             match = BLANK.match(text, index)
@@ -103,10 +163,14 @@ def tokenize(text):
             continue
         if char in "([":
             kind, closer = ("tag", "]") if char == "[" else ("arguments", ")")
-            end = balanced(text, index, char, closer)
+            end = balanced(text, index, char, closer, unclosed)
             if end is None:
                 yield Token("error", index, index + 1, f"Expected '{closer}'")
-                break
+                # Blank lines are legal inside a balanced tag or argument.
+                # Recover at one only after ruling out a matching delimiter.
+                gap = STATEMENT_GAP.search(text, index)
+                index = gap.start() + 1 if gap else len(text)
+                continue
             yield Token(kind, index, end)
             index = end
             continue
@@ -146,17 +210,20 @@ class SyntaxIssue(Exception):
 
 
 class Block:
-    def __init__(self, source, notation, start, end):
+    def __init__(self, source, notation, start, body):
         self.source = source
+        self.start = start
+        self.body = body
         self.notation = notation
         self.highlights = []
         self.diagnostics = []
         self.symbols = []
+        self.statements = []
         self.tokens = []
         self.index = 0
         self.owner = None
 
-        for token in tokenize(source[start:end]):
+        for token in tokenize(body):
             token.start += start
             token.end += start
             if token.kind == "comment":
@@ -192,9 +259,10 @@ class Block:
             first_symbol = len(self.symbols)
             self.owner = None
             try:
-                self.statement()
+                trace = self.statement()
                 if self.peek().kind not in {"blank", "eof"}:
                     raise SyntaxIssue(self.peek(), "Expected a blank line")
+                self.statements.append((self.owner, trace))
             except (SyntaxIssue, RecursionError) as issue:
                 del self.symbols[first_symbol:]
                 if isinstance(issue, RecursionError):
@@ -213,7 +281,7 @@ class Block:
             self.alias(self.take(), definition=True)
             self.take()
             self.skip_blanks()
-        self.trace()
+        return self.trace()
 
     def alias(self, token, definition=False):
         name = self.source[token.start:token.end]
@@ -223,7 +291,8 @@ class Block:
         self.highlight(token, "macro", int(definition))
 
     def trace(self, in_choice=False, relative=False):
-        self.step(in_choice, relative)
+        nodes = []
+        self.step(nodes, in_choice, relative, alternative=in_choice)
         while self.peek().kind == "->":
             self.take()
             self.skip_blanks()
@@ -232,39 +301,50 @@ class Block:
                 self.skip_blanks()
                 self.expect("->", "Expected '->' after '...'")
                 self.skip_blanks()
-            self.step(in_choice)
+            self.step(nodes, in_choice)
+        return nodes
 
     def choice(self, relative):
         self.take()
         self.skip_blanks()
-        self.trace(in_choice=True, relative=relative)
+        alternatives = [self.trace(in_choice=True, relative=relative)]
         self.expect("|", "A choice needs at least two alternatives")
         while True:
             self.skip_blanks()
-            self.trace(in_choice=True, relative=relative)
+            alternatives.append(self.trace(in_choice=True, relative=relative))
             if self.peek().kind != "|":
                 break
             self.take()
         self.expect("}", "Expected '}' or another alternative")
+        return Choice(alternatives)
 
-    def step(self, in_choice, relative=False):
+    def step(self, nodes, in_choice, relative=False, alternative=False):
         previous_tag = None
         kind = self.peek().kind
         if kind == "tag":
-            previous_tag = self.tag()
+            previous_tag = self.tag(
+                standalone=not relative, alternative=alternative
+            )
+            nodes.append(previous_tag)
             self.check_tag_pair(None, previous_tag)
         elif relative:
             message = "An attached alternative starts with a tag"
             raise SyntaxIssue(self.peek(), message)
         elif kind == "{":
-            self.choice(relative=False)
+            nodes.append(self.choice(relative=False))
         elif kind == "method":
-            self.highlight(self.take(), "function")
+            token = self.take()
+            nodes.append(token)
+            self.highlight(token, "function")
             self.expect("arguments", "Expected method arguments")
         elif kind == "location":
-            self.highlight(self.take(), "namespace")
+            token = self.take()
+            nodes.append(token)
+            self.highlight(token, "namespace")
         elif kind == "identifier":
-            self.alias(self.take())
+            token = self.take()
+            nodes.append(token)
+            self.alias(token)
         else:
             raise SyntaxIssue(self.peek(), "Expected a trace step")
 
@@ -273,34 +353,41 @@ class Block:
         while self.peek().kind in {"tag", "{"}:
             if self.peek().kind == "tag":
                 current_tag = self.tag()
+                nodes.append(current_tag)
                 self.check_tag_pair(previous_tag, current_tag)
                 previous_tag = current_tag
             else:
                 self.check_tag_pair(previous_tag, None)
                 previous_tag = None
-                self.choice(relative=True)
+                nodes.append(self.choice(relative=True))
             if in_choice:
                 self.skip_blanks()
         self.check_tag_pair(previous_tag, None)
 
-    def tag(self):
+    def tag(self, standalone=False, alternative=False):
         token = self.take()
         start, end = token.start, token.end
         self.highlight(Token("bracket", start, start + 1), "operator")
         self.highlight(Token("bracket", end - 1, end), "operator")
         match = TAG_KEY.match(self.source, start + 1, end - 1)
         key = match.group() if match else None
+        binding = None
+        boundary = None
         if match:
             self.highlight(Token("key", *match.span()), "keyword")
             if self.notation == "ivun" and key in {"input", "bind"}:
-                self.binding(token, key, match.end() + 1)
-        return key, token
+                binding = self.binding(token, key, match.end() + 1)
+            if standalone and key == "boundary":
+                first = match.end() + 1 - self.start
+                content = self.body[first:end - 1 - self.start]
+                boundary = " ".join(content.split())
+        return Tag(token, key, binding, boundary, alternative)
 
     def binding(self, token, key, start):
-        tag_end = token.end - 1
-        name = BINDING_NAME.match(self.source, start, tag_end)
+        tag_end = token.end - 1 - self.start
+        name = BINDING_NAME.match(self.body, start - self.start, tag_end)
         if name:
-            body = self.source[name.end():tag_end]
+            body = self.body[name.end():tag_end]
             equals = type_separator(body)
             type_text = body if equals is None else body[:equals]
             expression = "" if equals is None else body[equals + 1:]
@@ -308,22 +395,26 @@ class Block:
                 (key == "input" and equals is None)
                 or (key == "bind" and expression.strip())
             ):
-                self.highlight(Token("binding", *name.span(1)), "variable", 1)
-                return
+                first, last = name.span(1)
+                binding = Token(
+                    "binding", first + self.start, last + self.start
+                )
+                self.highlight(binding, "variable", 1)
+                return name.group(1)
         form = "name : type" if key == "input" else "name : type = expression"
         self.diagnostics.append((token, f"Expected [{key}: {form}]", 1))
 
     def check_tag_pair(self, previous, current):
         if self.notation != "ivun":
             return
-        previous_key = previous[0] if previous else None
-        current_key = current[0] if current else None
+        previous_key = previous.key if previous else None
+        current_key = current.key if current else None
         if previous_key == "checks" and current_key != "on-fail":
             message = "Follow [checks: ...] with [on-fail: ...]"
-            self.diagnostics.append((previous[1], message, 1))
+            self.diagnostics.append((previous.token, message, 1))
         if current_key == "on-fail" and previous_key != "checks":
             message = "[on-fail: ...] needs a preceding [checks: ...]"
-            self.diagnostics.append((current[1], message, 1))
+            self.diagnostics.append((current.token, message, 1))
 
 
 def type_separator(body):
@@ -355,19 +446,33 @@ class Document:
         self.diagnostics = []
         self.symbols = []
         self.definitions = {}
+        traces = {}
+        standalone = []
 
-        for notation, start, end in blocks(self.source, language):
-            block = Block(self.source, notation, start, end)
+        for notation, start, body in blocks(self.source, language):
+            block = Block(self.source, notation, start, body)
             block.parse()
             self.highlights.extend(block.highlights)
             self.diagnostics.extend(block.diagnostics)
             self.symbols.extend(block.symbols)
+            for owner, trace in block.statements:
+                if owner is None:
+                    standalone.append((notation, trace))
+                else:
+                    traces[notation, owner] = trace
 
         for symbol in self.symbols:
             if symbol.definition:
                 key = self.symbol_key(symbol)
                 self.definitions.setdefault(key, []).append(symbol)
-        self.check_aliases()
+        aliases = {}
+        for key in self.check_aliases():
+            definition, = self.definitions[key]
+            aliases[key] = validate(
+                self, traces[key], key[0], aliases, definition
+            )
+        for notation, trace in standalone:
+            validate(self, trace, notation, aliases)
 
     @staticmethod
     def symbol_key(symbol):
@@ -391,11 +496,13 @@ class Document:
         # Walk the alias graph without recursively expanding fragments.
         active = set()
         visited = set()
-        for origin in edges:
-            if origin in visited:
+        ordered = []
+        cyclic = set()
+        for origin, definitions in self.definitions.items():
+            if origin in visited or len(definitions) != 1:
                 continue
             active.add(origin)
-            stack = [(origin, iter(edges[origin]))]
+            stack = [(origin, iter(edges.get(origin, ())))]
             while stack:
                 node, references = stack[-1]
                 reference = next(references, None)
@@ -403,14 +510,20 @@ class Document:
                     stack.pop()
                     active.remove(node)
                     visited.add(node)
+                    ordered.append(node)
                     continue
                 key = self.symbol_key(reference)
                 if key in active:
                     message = f"Cyclic alias reference to {reference.name}"
                     self.diagnostics.append((reference.token, message, 1))
+                    for member, _ in reversed(stack):
+                        cyclic.add(member)
+                        if member == key:
+                            break
                 elif key not in visited:
                     active.add(key)
                     stack.append((key, iter(edges.get(key, ()))))
+        return [key for key in ordered if key not in cyclic]
 
     def position(self, offset):
         line = bisect_right(self.lines, offset) - 1
