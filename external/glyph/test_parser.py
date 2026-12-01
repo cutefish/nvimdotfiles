@@ -98,7 +98,52 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(messages(document), ["Cyclic alias reference to F"])
 
 
-class MarkdownTest(unittest.TestCase):
+class BareGlyphTest(unittest.TestCase):
+    def test_mixed_traces_highlight_and_resolve_bare_aliases(self):
+        source = (
+            "ReadFailure = ReadConfig() [throws: IOException]\n\n"
+            "VerifyPath = ReadConfig(String) [input: path : String]\n"
+            "  [checks: path is readable] [on-fail: return an error]\n\n"
+            "ReadFailure -> LoadConfig() [catches: IOException]\n\n"
+            "VerifyPath\n"
+        )
+        document = Document(source, "glyph")
+        self.assertEqual(messages(document), [])
+        self.assertCountEqual(document.definitions, [
+            ("glyph", "ReadFailure"), ("glyph", "VerifyPath"),
+        ])
+        highlights = [(source[start:end], style)
+                      for start, end, style, _ in document.highlights]
+        self.assertIn(("throws", "keyword"), highlights)
+        self.assertIn(("path", "variable"), highlights)
+
+    def test_both_terminal_tags_end_an_alias_branch(self):
+        for terminal in ("returns", "end"):
+            with self.subTest(terminal=terminal):
+                document = Document(
+                    f"F = {{ A() [{terminal}: fallback] | B() }}\n\n"
+                    "F -> C()", "glyph"
+                )
+                self.assertEqual(messages(document), [])
+
+
+class FencedDocumentTest(unittest.TestCase):
+    def test_glyph_scopes_aliases_by_notation(self):
+        document = Document(
+            "```ephn\nRead = ReadConfig() [throws: IOException]\n```\n\n"
+            "```ivun\nRead = ReadConfig(String) [input: path : String]\n```\n\n"
+            "```ephn\nRead\n```\n\n"
+            "```ivun\nRead\n```\n", "glyph"
+        )
+        self.assertEqual(messages(document), [])
+        keys = [("ephn", "Read"), ("ivun", "Read")]
+        self.assertCountEqual(document.definitions, keys)
+        self.assertCountEqual(
+            [document.symbol_key(symbol) for symbol in document.symbols
+             if not symbol.definition],
+            keys,
+        )
+
     def test_quoted_fence_preserves_multiline_binding_column(self):
         document = Document(
             "> ```ivun\n> A() [input:\n>   x : int]\n> ```\n", "markdown"

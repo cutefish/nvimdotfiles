@@ -66,10 +66,14 @@ def open_containers(line, offset, containers):
 def blocks(source, language):
     if language in NOTATIONS:
         yield language, 0, source
-        return
-    if language not in {"markdown", "pandoc"}:
-        return
+    elif language == "glyph":
+        fences = list(fenced_blocks(source))
+        yield from fences or [(language, 0, source)]
+    elif language in {"markdown", "pandoc"}:
+        yield from fenced_blocks(source)
 
+
+def fenced_blocks(source):
     fence = None
     in_comment = False
     containers = []

@@ -375,7 +375,7 @@ class Block:
         boundary = None
         if match:
             self.highlight(Token("key", *match.span()), "keyword")
-            if self.notation == "ivun" and key in {"input", "bind"}:
+            if self.notation != "ephn" and key in {"input", "bind"}:
                 binding = self.binding(token, key, match.end() + 1)
             if standalone and key == "boundary":
                 first = match.end() + 1 - self.start
@@ -405,7 +405,7 @@ class Block:
         self.diagnostics.append((token, f"Expected [{key}: {form}]", 1))
 
     def check_tag_pair(self, previous, current):
-        if self.notation != "ivun":
+        if self.notation == "ephn":
             return
         previous_key = previous.key if previous else None
         current_key = current.key if current else None

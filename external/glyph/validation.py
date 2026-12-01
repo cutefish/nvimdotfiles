@@ -27,6 +27,11 @@ class Choice:
 # supply a location we cannot identify from the current document.
 CALLER = object()
 UNKNOWN = object()
+END_TAGS = {
+    "ephn": {"returns"},
+    "ivun": {"end"},
+    "glyph": {"returns", "end"},
+}
 
 
 @dataclass
@@ -78,13 +83,13 @@ class Validator:
         key = tag.key
         if tag.boundary is not None:
             flow.locations = {("boundary", tag.boundary)}
-        elif not (key == "if" and tag.alternative and self.notation == "ivun"):
+        elif not (key == "if" and tag.alternative and self.notation != "ephn"):
             self.require_location(tag.token, flow)
 
         if tag.binding is not None:
             self.bind(tag.token, flow, {tag.binding})
             flow.bindings.add(tag.binding)
-        if key == ("end" if self.notation == "ivun" else "returns"):
+        if key in END_TAGS[self.notation]:
             flow.locations.clear()
 
     def reference(self, token, flow, continues):
@@ -106,8 +111,8 @@ class Validator:
         flow.locations = endpoints
         # EPHN checks the definition's written endpoints. A join that
         # depends on the caller's location can only be checked at a use.
-        check_join = (continues if self.notation == "ivun"
-                      else inherits_location and len(written) == 1)
+        check_join = (inherits_location and len(written) == 1
+                      if self.notation == "ephn" else continues)
         if check_join and written and len(written_endpoints(endpoints)) > 1:
             message = f"Alias {name} has different continuing endpoints"
             self.issue(token, message, 2)
