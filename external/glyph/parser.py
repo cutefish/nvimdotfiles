@@ -231,6 +231,27 @@ class Block:
             else:
                 self.tokens.append(token)
 
+    def folding_ranges(self, lines):
+        # Match tokens so folds also work while a choice is being edited.
+        openings = []
+        ranges = []
+        for token in self.tokens:
+            if token.kind == "{":
+                openings.append(bisect_right(lines, token.start) - 1)
+            elif token.kind == "}" and openings:
+                first = openings.pop()
+                last = bisect_right(lines, token.start) - 1
+                if first < last:
+                    ranges.append((first, last))
+
+        # A shared closer/opener line belongs to the choice starting there.
+        opening_lines = {first for first, _ in ranges}
+        for first, last in ranges:
+            if last in opening_lines:
+                last -= 1
+            if first < last:
+                yield first, last
+
     def highlight(self, token, style, modifiers=0):
         self.highlights.append((token.start, token.end, style, modifiers))
 
@@ -444,6 +465,7 @@ class Document:
         )
         self.highlights = []
         self.diagnostics = []
+        self.fold_ranges = set()
         self.symbols = []
         self.definitions = {}
         traces = {}
@@ -455,6 +477,7 @@ class Document:
             self.highlights.extend(block.highlights)
             self.diagnostics.extend(block.diagnostics)
             self.symbols.extend(block.symbols)
+            self.fold_ranges.update(block.folding_ranges(self.lines))
             for owner, trace in block.statements:
                 if owner is None:
                     standalone.append((notation, trace))

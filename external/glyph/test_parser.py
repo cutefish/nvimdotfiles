@@ -99,6 +99,22 @@ class ParserTest(unittest.TestCase):
 
 
 class BareGlyphTest(unittest.TestCase):
+    def test_folds_keep_neighboring_choices_separate(self):
+        document = Document(
+            "Outer = {\n"
+            "  {\n"
+            "    A() [action: text\n    {\n    }]\n"
+            "    | B(\n      {\n      })\n"
+            "  } | {\n"
+            "    // } {\n"
+            "    C()\n    | D()\n"
+            "  }\n"
+            "  | { E() | F() }\n"
+            "}\n\nIncomplete = {\n  G()\n",
+            "glyph",
+        )
+        self.assertEqual(document.fold_ranges, {(0, 14), (1, 7), (8, 12)})
+
     def test_mixed_traces_highlight_and_resolve_bare_aliases(self):
         source = (
             "ReadFailure = ReadConfig() [throws: IOException]\n\n"
@@ -128,6 +144,16 @@ class BareGlyphTest(unittest.TestCase):
 
 
 class FencedDocumentTest(unittest.TestCase):
+    def test_folds_are_limited_to_each_notation_fence(self):
+        document = Document(
+            "{\nprose\n}\n\n"
+            "```python\n{\nother language\n}\n```\n\n"
+            "```ephn\nIncomplete = {\n```\n\n"
+            "> ~~~{.ivun}\n> }\n> A() -> {\n> B()\n> | C()\n> }\n> ~~~\n",
+            "markdown",
+        )
+        self.assertEqual(document.fold_ranges, {(16, 19)})
+
     def test_glyph_scopes_aliases_by_notation(self):
         document = Document(
             "```ephn\nRead = ReadConfig() [throws: IOException]\n```\n\n"

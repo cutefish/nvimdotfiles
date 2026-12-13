@@ -13,6 +13,7 @@ CAPABILITIES = {
     "definitionProvider": True,
     "referencesProvider": True,
     "documentSymbolProvider": True,
+    "foldingRangeProvider": True,
     "semanticTokensProvider": {
         "legend": {"tokenTypes": TOKEN_TYPES, "tokenModifiers": ["declaration"]},
         "full": True,
@@ -111,6 +112,11 @@ class Server:
         document, _ = self.documents[uri]
         if method == "textDocument/semanticTokens/full":
             return semantic_tokens(document)
+        if method == "textDocument/foldingRange":
+            return [
+                {"startLine": first, "endLine": last, "kind": "region"}
+                for first, last in sorted(document.fold_ranges)
+            ]
         if method == "textDocument/documentSymbol":
             return [
                 {"name": symbol.name, "kind": 14,
@@ -142,6 +148,7 @@ def main():
         "initialize", "shutdown", "textDocument/didOpen",
         "textDocument/didChange", "textDocument/didClose",
         "textDocument/semanticTokens/full", "textDocument/documentSymbol",
+        "textDocument/foldingRange",
         "textDocument/definition", "textDocument/references",
     }
     while message := read_message():
