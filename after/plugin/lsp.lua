@@ -13,6 +13,10 @@ require('xy0.lsp.bashls').setup()
 require('xy0.lsp.luals').setup()
 require('xy0.lsp.jdtls').setup()
 
+if vim.fn.executable('quint-language-server') == 1 then
+    vim.lsp.enable('quint')
+end
+
 local util = require('xy0.lsp.util')
 --------------------------------------------------------------------------------
 -- Global mappings.

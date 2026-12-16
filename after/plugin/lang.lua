@@ -1,3 +1,7 @@
+vim.filetype.add({ extension = { qnt = "quint" } })
+
+vim.g["pandoc#syntax#codeblocks#embeds#langs"] = { "quint", "json" }
+
 vim.g["pandoc#syntax#conceal#blacklist"] = {
     --"titleblock",
     "image",
