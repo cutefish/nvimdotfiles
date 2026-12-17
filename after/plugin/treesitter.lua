@@ -1,8 +1,16 @@
+require('nvim-treesitter.parsers').get_parser_configs().quint = {
+    install_info = {
+        url = "https://github.com/gruhn/tree-sitter-quint",
+        revision = "e413b1b57849a0097478548b25fcae2f3d0171d1",
+        files = { "src/parser.c" },
+    },
+}
+
 require 'nvim-treesitter.configs'.setup {
     -- A list of parser names, or "all" (the five listed parsers should always be installed)
     ensure_installed = {
         "c", "java", "python", "lua",
-        "vim", "vimdoc", "query", "markdown",
+        "vim", "vimdoc", "query", "markdown", "quint",
     },
 
     -- Install parsers synchronously (only applied to `ensure_installed`)
@@ -26,8 +34,8 @@ require 'nvim-treesitter.configs'.setup {
         -- need to include `latex` in this list as this is the name of the parser)
 
         -- List of language that will be disabled.
-        -- Disable markdown which will use vim-pandoc-syntax
-        disable = { "markdown" },
+        -- Markdown and Quint use Vim syntax for highlighting.
+        disable = { "markdown", "quint" },
         -- Or use a function for more flexibility, e.g. to disable slow treesitter highlight for large files
         -- disable = function(lang, buf)
         --     local max_filesize = 100 * 1024 -- 100 KB

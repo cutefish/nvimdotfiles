@@ -1,4 +1,5 @@
 local telescope = require('telescope.builtin')
+local fields = require('xy0.lsp.quint_fields')
 local identifier = '[A-Za-z_][A-Za-z0-9_]*'
 local M = {}
 
@@ -22,22 +23,29 @@ local function search_symbols(client, bufnr)
     })
 end
 
-local function markdown_symbols(client, bufnr)
+local function document_symbols(client, bufnr)
     local params = {
         textDocument = vim.lsp.util.make_text_document_params(bufnr),
-        otter = { lang = 'quint' },
     }
+    if vim.bo[bufnr].filetype ~= 'quint' then
+        params.otter = { lang = 'quint' }
+    end
     local function show_symbols(err, symbols)
         if vim.api.nvim_get_current_buf() ~= bufnr then
             return
         end
-        if err or not symbols or #symbols == 0 then
-            vim.notify(err and err.message or 'No Quint symbols in this document')
+        local items = vim.lsp.util.symbols_to_items(symbols or {}, bufnr,
+            client.offset_encoding)
+        vim.list_extend(items, fields.symbols(bufnr))
+        if #items == 0 then
+            local message = err and err.message or 'No Quint symbols found'
+            vim.notify(message)
             return
         end
+        table.sort(items, function(a, b)
+            return a.lnum < b.lnum or (a.lnum == b.lnum and a.col < b.col)
+        end)
 
-        local items = vim.lsp.util.symbols_to_items(symbols, bufnr,
-            client.offset_encoding)
         local config = require('telescope.config').values
         local opts = { path_display = { 'hidden' } }
         local make_entry = require('telescope.make_entry')
@@ -126,6 +134,12 @@ local function rename_edits(bufnr, encoding, params, locations, name, new_name)
 end
 
 local function rename_symbol(client, bufnr)
+    if fields.is_field(bufnr) then
+        vim.notify('Quint does not support renaming record fields',
+            vim.log.levels.WARN)
+        return
+    end
+
     -- Quint 0.21.0 expects a declaration's qualifier in its name-only range.
     local name = vim.fn.expand('<cword>')
     local tick = vim.api.nvim_buf_get_changedtick(bufnr)
@@ -169,24 +183,28 @@ end
 
 function M.on_attach(client, bufnr)
     local opts = { buffer = bufnr, silent = true }
-    if vim.bo[bufnr].filetype == 'quint' then
-        vim.keymap.set('n', '<space>s', function()
+    local standalone = vim.bo[bufnr].filetype == 'quint'
+    vim.keymap.set('n', 'gd', function()
+        fields.definition(client, bufnr, telescope.lsp_definitions)
+    end, opts)
+    vim.keymap.set('n', '<space>s', function()
+        if standalone then
             search_symbols(client, bufnr)
-        end, opts)
-    else
-        vim.keymap.set('n', '<space>s', function()
-            markdown_symbols(client, bufnr)
-        end, opts)
-        vim.keymap.set('n', '<space>o', function()
+        else
+            document_symbols(client, bufnr)
+        end
+    end, opts)
+    vim.keymap.set('n', '<space>o', function()
+        if not standalone then
             local keeper = require('otter.keeper')
             local lang = keeper.get_current_language_context(bufnr)
-            if lang == 'quint' then
-                markdown_symbols(client, bufnr)
-            else
+            if lang ~= 'quint' then
                 telescope.lsp_document_symbols()
+                return
             end
-        end, opts)
-    end
+        end
+        document_symbols(client, bufnr)
+    end, opts)
     vim.keymap.set('n', '<space>rn', function()
         rename_symbol(client, bufnr)
     end, opts)
