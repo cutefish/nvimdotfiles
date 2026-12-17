@@ -2,7 +2,7 @@ require 'nvim-treesitter.configs'.setup {
     -- A list of parser names, or "all" (the five listed parsers should always be installed)
     ensure_installed = {
         "c", "java", "python", "lua",
-        "vim", "vimdoc", "query",
+        "vim", "vimdoc", "query", "markdown",
     },
 
     -- Install parsers synchronously (only applied to `ensure_installed`)
